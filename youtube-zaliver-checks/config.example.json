@@ -1,0 +1,55 @@
+{
+  "DOLPHIN_API_URL": "http://localhost:3001",
+  "DOLPHIN_TOKEN": "ВСТАВЬ_СЮДА_ТОКЕН_DOLPHIN",
+  "VIDEOS_DIR": "videos",
+  "FARM_MODE": "single",
+  "CONCURRENCY_LIMIT": 1,
+  "MAX_PARALLEL_SLOTS": 1,
+  "SCHEDULE_SETTINGS": {
+    "SCHEDULE_TIMEZONE": "Europe/Moscow",
+    "SCHEDULE_TIMEZONE_LABEL": "(GMT+03:00) Москва",
+    "SCHEDULE_HOURS": [
+      7,
+      13,
+      19,
+      1
+    ],
+    "LOW_SCHEDULE_THRESHOLD": 10,
+    "VIDEOS_PER_CHANNEL": 50,
+    "BATCH_SIZE": 1,
+    "USE_SCHEDULE": false,
+    "SCHEDULE_EXTENSION_BUFFER": 50,
+    "LOCK_STALE_MS": 300000,
+    "LOCK_RETRY_MS": 250,
+    "LOCK_MAX_WAIT_MS": 120000
+  },
+  "ANTIDETECT": {
+    "BETWEEN_UPLOAD_MIN_MS": 10000,
+    "BETWEEN_UPLOAD_MAX_MS": 12000
+  },
+  "MODE_SETTINGS": {
+    "single": {
+      "PROFILE_MAPPING": {},
+      "VIDEOS_DIR": "videos",
+      "CONCURRENCY_LIMIT": 1,
+      "BASE_TITLES": []
+    },
+    "multi": {
+      "PROFILE_MAPPING": {},
+      "VIDEOS_DIR": "videos",
+      "CONCURRENCY_LIMIT": 1,
+      "BASE_TITLES": []
+    }
+  },
+  "PROFILE_MAPPING": {},
+  "BASE_TITLES": [],
+  "TITLES_FILE": "",
+  "TITLES_SOURCE": "config",
+  "SCHEDULE": [],
+  "UPLOAD_TIMEOUTS": {
+    "fileSelectionMs": 60000,
+    "preparationMs": 3600000,
+    "copyrightMs": 900000,
+    "publicationMs": 100000
+  }
+}
