@@ -11,9 +11,11 @@
 
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const https = require('https');
 const zlib = require('zlib');
 const { spawn } = require('child_process');
+const { exportYoutubeCookies } = require('./browser-cookies');
 
 const {
   buildBaseYtDlpArgs,
@@ -213,14 +215,47 @@ function appendNewLinks(file, urls) {
 
 function durationFromShortsPage(html) {
   const text = String(html || '');
-  const length = text.match(/lengthSeconds\\?"\s*:\s*\\?"(\d+)/);
+  const length = text.match(/lengthSeconds\\?"\s*:\s*\\?"(\d+)/)
+    || text.match(/lengthSeconds\\?"\s*:\s*(\d+)/);
+  let seconds = length ? Number(length[1]) : null;
+  if (!seconds) {
+    const approx = text.match(/approxDurationMs\\?"\s*:\s*\\?"?(\d+)/);
+    if (approx) {
+      const raw = Number(approx[1]);
+      seconds = raw > 1000 ? Math.round(raw / 1000) : raw;
+    }
+  }
   const dated = text.match(/uploadDate\\?"\s+content=\\?"(\d{4}-\d{2}-\d{2})/)
     || text.match(/uploadDate\\?"\s*:\s*\\?"(\d{4}-\d{2}-\d{2})/);
-  const duration = length ? Number(length[1]) : null;
   return {
-    duration: Number.isFinite(duration) && duration > 0 ? duration : null,
+    duration: Number.isFinite(seconds) && seconds > 0 ? seconds : null,
     uploadDate: dated ? dated[1].replace(/-/g, '') : null
   };
+}
+
+/** Короткая страница без плеера: стена «войдите» или согласие на cookies. */
+function durationPageLooksBlocked(html) {
+  const text = String(html || '');
+  if (/sign in to confirm you.re not a bot|consent\.youtube|LOGIN_REQUIRED|Before you continue to YouTube/i.test(text)) {
+    return true;
+  }
+  return text.length > 0 && text.length < 80000 && !/lengthSeconds|approxDurationMs/.test(text);
+}
+
+function cookieHeaderFromNetscape(file) {
+  if (!file || !fs.existsSync(file)) return null;
+  const pairs = [];
+  readUtf8(file).split(/\r?\n/).forEach((line) => {
+    if (!line || line.startsWith('#')) return;
+    const parts = line.split('\t');
+    if (parts.length < 7) return;
+    if (!/youtube\.com|google\.com/i.test(parts[0])) return;
+    const name = parts[5];
+    const value = parts[6];
+    if (!name || value == null || /[\r\n;]/.test(name) || /[\r\n]/.test(value)) return;
+    pairs.push(`${name}=${value}`);
+  });
+  return pairs.length ? pairs.join('; ') : null;
 }
 
 function durationSeconds(entry) {
@@ -555,11 +590,11 @@ class ChannelCollector {
     }
   }
 
-  readShortPage(videoId) {
-    return this.readUrl(`https://m.youtube.com/shorts/${encodeURIComponent(videoId)}`, 4);
+  readShortPage(videoId, cookieHeader) {
+    return this.readUrl(`https://m.youtube.com/shorts/${encodeURIComponent(videoId)}`, 4, cookieHeader);
   }
 
-  readUrl(url, redirectsLeft) {
+  readUrl(url, redirectsLeft, cookieHeader) {
     return new Promise((resolve, reject) => {
       if (this.stopped) {
         const err = new Error('Сбор ссылок остановлен');
@@ -567,42 +602,106 @@ class ChannelCollector {
         reject(err);
         return;
       }
+      const cookie = ['SOCS=CAI', cookieHeader].filter(Boolean).join('; ');
       const req = https.get(url, {
         family: 4,
         headers: {
           'User-Agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
           'Accept-Language': 'en',
-          'Accept-Encoding': 'gzip'
+          'Accept-Encoding': 'gzip',
+          Cookie: cookie
         }
       }, (res) => {
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirectsLeft > 0) {
           res.resume();
-          this.readUrl(new URL(res.headers.location, url).href, redirectsLeft - 1).then(resolve, reject);
+          this.readUrl(new URL(res.headers.location, url).href, redirectsLeft - 1, cookieHeader).then(resolve, reject);
           return;
         }
-        const stream = res.headers['content-encoding'] === 'gzip' ? res.pipe(zlib.createGunzip()) : res;
         const chunks = [];
-        stream.on('data', (chunk) => chunks.push(chunk));
-        stream.on('error', reject);
-        stream.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('error', reject);
+        res.on('end', () => {
+          const buf = Buffer.concat(chunks);
+          const gzip = res.headers['content-encoding'] === 'gzip' || (buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b);
+          if (!gzip) {
+            resolve(buf.toString('utf8'));
+            return;
+          }
+          zlib.gunzip(buf, (err, decoded) => {
+            resolve(err ? buf.toString('utf8') : decoded.toString('utf8'));
+          });
+        });
       });
       req.setTimeout(DURATION_TIMEOUT_MS, () => req.destroy(new Error('timeout')));
       req.on('error', reject);
     });
   }
 
+  /** Один раз на сбор: вход из Edge/Chrome, если анонимная страница Shorts пустая. */
+  async ensureBrowserCookies() {
+    if (this._browserCookiesDone) return this._cookieHeader || null;
+    if (!this._browserCookiesPromise) {
+      this._browserCookiesPromise = (async () => {
+        const saved = path.join(os.tmpdir(), 'shorts-inserter', 'youtube-cookies.txt');
+        let header = cookieHeaderFromNetscape(saved);
+        if (!header && !this.stopped) {
+          try {
+            const exported = await exportYoutubeCookies({
+              log: (message) => this.log('warn', message),
+              shouldStop: () => this.stopped
+            });
+            header = cookieHeaderFromNetscape(exported);
+          } catch (err) {
+            this.log('warn', `Не удалось прочитать вход YouTube: ${shortYtError(err && err.message)}`);
+          }
+        }
+        this._cookieHeader = header || null;
+        this._browserCookiesDone = true;
+        if (header) this.log('info', 'Дальше длительность читается со входом YouTube из браузера');
+        return this._cookieHeader;
+      })();
+    }
+    return this._browserCookiesPromise;
+  }
+
   async lookupDuration(video) {
     if (typeof this.durationLookup === 'function') return this.durationLookup(video);
     if (this.runner) return this.probeVideo(video.url);
-    const html = await this.readShortPage(video.id);
-    return durationFromShortsPage(html);
+    const load = async (cookieHeader) => {
+      const html = await this.readShortPage(video.id, cookieHeader);
+      return { html, found: durationFromShortsPage(html) };
+    };
+    let { html, found } = await load(this._cookieHeader || null);
+    if (found.duration != null || this.stopped) return found;
+    if (!/lengthSeconds|approxDurationMs/.test(html)) {
+      try {
+        const watch = await this.readUrl(
+          `https://www.youtube.com/watch?v=${encodeURIComponent(video.id)}&hl=en&bpctr=9999999999&has_verified=1`,
+          4,
+          this._cookieHeader || null
+        );
+        const fromWatch = durationFromShortsPage(watch);
+        if (fromWatch.duration != null) return fromWatch;
+        if (watch) html = watch;
+      } catch (err) {
+        if ((err && err.cancelled) || this.stopped) throw err;
+      }
+    }
+    if (found.duration == null && !this._cookieHeader && durationPageLooksBlocked(html)) {
+      const header = await this.ensureBrowserCookies();
+      if (header) {
+        const again = await load(header);
+        if (again.found.duration != null || again.found.uploadDate) return again.found;
+      }
+    }
+    return found;
   }
 
   async fillDurations(videos, channelUrl) {
     const pending = videos.filter((video) => video.duration == null);
     if (!pending.length || this.stopped) return;
     let done = 0;
-    let misses = 0;
+    let networkFails = 0;
     let gaveUp = false;
     const total = pending.length;
     this.log('info', `Проверяю длительность ${total} Shorts: ${channelUrl}`);
@@ -613,18 +712,13 @@ class ChannelCollector {
         if (found && video.duration == null && found.duration != null) video.duration = found.duration;
         if (found && !video.uploadDate && found.uploadDate) video.uploadDate = found.uploadDate;
         if (found && found.title && !video.title) video.title = found.title;
-        if (video.duration == null) misses += 1;
-        else misses = 0;
-        if (misses >= 8) {
-          gaveUp = true;
-          this.log('warn', `YouTube не отдал длительность, остальные ролики этого канала пропущены: ${channelUrl}`);
-        }
+        if (video.duration != null) networkFails = 0;
       } catch (err) {
         if ((err && err.cancelled) || this.stopped) throw err;
-        misses += 1;
-        if (misses >= 8) {
+        networkFails += 1;
+        if (networkFails >= 12) {
           gaveUp = true;
-          this.log('warn', `YouTube не отдал длительность, остальные ролики этого канала пропущены: ${channelUrl}`);
+          this.log('warn', `YouTube не отвечает, остальные ролики этого канала пропущены: ${channelUrl}`);
         }
       } finally {
         done += 1;

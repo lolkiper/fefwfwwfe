@@ -14,6 +14,7 @@ const {
   ChannelCollector,
   LINKS_FILE,
   HISTORY_FILE,
+  LOG_FILE,
   MAX_SHORT_SECONDS,
   MIN_SHORT_SECONDS,
   MAX_SINCE_VIDEOS,
@@ -75,6 +76,8 @@ function main() {
     'lengthSeconds":"178","channelId":"UC1" uploadDate" content="2026-11-20T10:10:29-08:00"'
   );
   check(parsedPage.duration === 178 && parsedPage.uploadDate === '20261120', 'страница Shorts отдаёт длительность и дату', JSON.stringify(parsedPage));
+  check(durationFromShortsPage('lengthSeconds":60').duration === 60, 'длительность без кавычек тоже читается');
+  check(durationFromShortsPage('approxDurationMs":"42000"').duration === 42, 'длительность в миллисекундах переводится в секунды');
   check(normalizeSinceDate('2026-11-10') === '20261110', 'дата из календаря становится YYYYMMDD');
   check(normalizeSinceDate('10.11.2026') === '20261110', 'дата ДД.ММ.ГГГГ принимается');
   check(normalizeSinceDate('2026-02-31') === null, 'несуществующий день отвергается');
@@ -312,6 +315,28 @@ function main() {
       'ролики без длительности в списке проверяются и записываются',
       JSON.stringify(stuckSummary)
     );
+
+    console.log('\n9) Пустая страница не обрывает остальные ролики канала…');
+    const keepDir = path.join(ROOT, 'keep-going');
+    fs.mkdirSync(keepDir, { recursive: true });
+    const keep = new ChannelCollector({ outputDir: keepDir, since: '2026-11-01', concurrency: 1 });
+    const keepVideos = Array.from({ length: 12 }, (_, index) => ({
+      id: `DUR${String(index).padStart(8, '0')}`,
+      url: `https://www.youtube.com/watch?v=DUR${String(index).padStart(8, '0')}`,
+      duration: null,
+      uploadDate: '20261120'
+    }));
+    keep.readUrl = async (url) => {
+      const id = (String(url).match(/DUR\d{8}/) || [])[0] || '';
+      const index = Number(id.slice(3));
+      if (index >= 8) return 'lengthSeconds":"42" uploadDate" content="2026-11-20T00:00:00Z"';
+      return '<html>consent.youtube.com Before you continue to YouTube</html>';
+    };
+    await keep.fillDurations(keepVideos, 'https://www.youtube.com/@lucafairyes/shorts');
+    const kept = keepVideos.filter((video) => video.duration === 42).length;
+    check(kept === 4, 'после пустых страниц остальные Shorts канала всё равно проверяются', `kept=${kept}`);
+    const keepLog = fs.readFileSync(path.join(keepDir, LOG_FILE), 'utf8');
+    check(!keepLog.includes('остальные ролики этого канала пропущены'), 'пустая страница не отменяет остаток канала');
 
     fs.rmSync(ROOT, { recursive: true, force: true });
     console.log(`\nИтог: ${failures ? `${failures} проверок провалено` : 'все проверки каналов пройдены'}`);
