@@ -44,6 +44,9 @@ const {
 const { analyzeRename, applyRename } = require('./renamer');
 const { ChannelCollector, normalizeSinceDate } = require('./channels');
 const { updateInstalledYtDlp } = require('./scripts/ensure-ytdlp');
+const { execFile } = require('child_process');
+const os = require('os');
+const bannerLayout = require('./banner');
 
 const VIDEO_FILTER = {
   name: 'Видео',
@@ -644,6 +647,69 @@ handle('dialog:pick-video', async (_ws, options) => {
   return result.filePaths[0];
 });
 
+handle('dialog:pick-banner', async (_ws, options) => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: options.title || 'Выберите баннер',
+    defaultPath: options.defaultPath && fs.existsSync(options.defaultPath) ? options.defaultPath : undefined,
+    properties: ['openFile'],
+    filters: [
+      { name: 'Баннер', extensions: ['png', 'jpg', 'jpeg', 'webp', 'mp4', 'mov', 'webm'] },
+      { name: 'Все файлы', extensions: ['*'] }
+    ]
+  });
+  if (result.canceled || !result.filePaths.length) return null;
+  return result.filePaths[0];
+});
+
+function bannerPoster(file) {
+  return new Promise((resolve) => {
+    const tmp = path.join(os.tmpdir(), `banner-poster-${process.pid}-${Date.now()}.jpg`);
+    execFile(
+      ffmpegPath,
+      ['-hide_banner', '-loglevel', 'error', '-y', '-ss', '0', '-i', file, '-frames:v', '1', '-vf', 'scale=640:-2', tmp],
+      { timeout: 20000, windowsHide: true },
+      (err) => {
+        if (err || !fs.existsSync(tmp)) {
+          resolve(null);
+          return;
+        }
+        try {
+          const dataUrl = `data:image/jpeg;base64,${fs.readFileSync(tmp).toString('base64')}`;
+          resolve(dataUrl);
+        } catch (_) {
+          resolve(null);
+        } finally {
+          try { fs.unlinkSync(tmp); } catch (_) { /* кадр предпросмотра уже отдан */ }
+        }
+      }
+    );
+  });
+}
+
+handle('banner:inspect', async (_ws, file) => {
+  if (!file || typeof file !== 'string' || !fs.existsSync(file)) return { ok: false, error: 'Файл не найден' };
+  const ext = bannerLayout.extensionOf(file);
+  if (!bannerLayout.IMAGE_EXTS.concat(bannerLayout.VIDEO_EXTS).includes(ext)) {
+    return { ok: false, error: 'Нужен PNG, JPG, WEBP, MP4, MOV или WEBM.' };
+  }
+  try {
+    const info = await probeMedia(file);
+    const poster = await bannerPoster(file);
+    return {
+      ok: true,
+      width: info.width,
+      height: info.height,
+      duration: info.duration,
+      durationText: formatDuration(info.duration),
+      hasAudio: info.hasAudio,
+      isImage: bannerLayout.bannerIsImage(file, info),
+      poster
+    };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
 /** Сводка по папке с исходниками для подписи под полем ввода. */
 handle('sources:scan', async (ws, payload) => {
   const { directory, outputDir } = payload;
@@ -656,7 +722,13 @@ handle('sources:scan', async (ws, payload) => {
     if (files.length) {
       try {
         const info = await probeMedia(files[0]);
-        first = { name: path.basename(files[0]), duration: info.duration, fps: info.fps };
+        first = {
+          name: path.basename(files[0]),
+          duration: info.duration,
+          fps: info.fps,
+          width: info.width,
+          height: info.height
+        };
       } catch (_) {
         first = null;
       }
@@ -711,6 +783,12 @@ handle('processing:start', async (ws, settings, rt) => {
     try { stat = fs.statSync(file); } catch (_) {}
     if (!stat) return { ok: false, error: `Файл ${label} не найден: ${file}` };
     if (!stat.isFile()) return { ok: false, error: `Для ${label} нужно выбрать видеофайл, а не папку: ${file}` };
+  }
+  if (settings.banner && settings.banner.enabled) {
+    const bannerFile = settings.banner.file;
+    if (!bannerFile || !fs.existsSync(bannerFile)) {
+      return { ok: false, error: 'Баннер включён, но файл не выбран или не найден.' };
+    }
   }
 
   const batch = new BatchProcessor({ ...settings, outputPrefix: ws.code }, {

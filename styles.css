@@ -503,7 +503,8 @@ input[type='range']:disabled {
 .overlay-body[data-disabled='true'],
 .split-body[data-disabled='true'],
 .shorts-body[data-disabled='true'],
-.freeze-body[data-disabled='true'] {
+.freeze-body[data-disabled='true'],
+.banner-body[data-disabled='true'] {
   opacity: 0.4;
   pointer-events: none;
 }
@@ -1110,4 +1111,63 @@ input[type='range']:disabled {
 .ws-settings__actions {
   flex: 0 0 auto;
   padding-bottom: 1px;
+}
+
+/* --------------------------------------------------------------- Баннер */
+.banner-preview {
+  margin-top: 8px;
+}
+
+.banner-preview__stage {
+  position: relative;
+  width: min(100%, 420px);
+  max-height: 320px;
+  margin: 0 auto 8px;
+  background: #000;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  touch-action: none;
+}
+
+.banner-preview__main,
+.banner-preview__slot {
+  position: absolute;
+  box-sizing: border-box;
+}
+
+.banner-preview__main {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    linear-gradient(180deg, rgba(255, 208, 0, 0.16), rgba(255, 208, 0, 0.05)),
+    #121826;
+  border: 1px solid rgba(255, 208, 0, 0.35);
+  color: var(--text-dim);
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.banner-preview__slot {
+  background: #1b2436 center / contain no-repeat;
+  border: 1px dashed rgba(56, 189, 248, 0.8);
+  cursor: grab;
+}
+
+.banner-preview__slot.is-hidden {
+  visibility: hidden;
+}
+
+.banner-preview__slot.is-dragging {
+  cursor: grabbing;
+}
+
+#banner-color {
+  width: 42px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border);
+  background: transparent;
+  flex: 0 0 auto;
 }

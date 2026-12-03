@@ -19,6 +19,7 @@ const os = require('os');
 const { execFileSync, execFile } = require('child_process');
 const ffmpeg = require('fluent-ffmpeg');
 const sourceHealth = require('./source-health');
+const bannerLayout = require('./banner');
 
 const { SourceDecodeError, SourceCorruptError, classifyFfmpegFailure } = sourceHealth;
 
@@ -1829,6 +1830,109 @@ function buildFreezeFilters({ segment, montage, videoIn, audioIn, videoOut, audi
  * split+trim: так ffmpeg не буферизует хвост видео в памяти, пока пишется
  * начало ролика.
  */
+/**
+ * Баннер занимает свою полосу холста. Основной ролик переносится на холст
+ * как есть: без второго scale, кропа и смены пропорций. Пока баннер
+ * выключен по времени, полоса остаётся цветом фона, размер кадра не прыгает.
+ */
+function buildBannerComposite({
+  banner,
+  mainLabel,
+  audioLabel,
+  fps,
+  pixelFormat,
+  duration,
+  inputIndex,
+  L
+}) {
+  const layout = banner.layout;
+  const filters = [];
+  const rate = Number(fps) > 0 ? fps : 30;
+  const seconds = Math.max(0.04, Number(duration) || 0);
+  const canvasDur = (seconds + 1).toFixed(3);
+  filters.push(
+    `color=c=${layout.background}:s=${layout.width}x${layout.height}:r=${rate}:d=${canvasDur},` +
+      `format=${pixelFormat}[${L('bnrcanvas')}]`
+  );
+  filters.push(
+    `[${L('bnrcanvas')}][${mainLabel}]overlay=x=${layout.mainX}:y=${layout.mainY}:shortest=1:format=auto[${L('bnrbase')}]`
+  );
+
+  const start = layout.window.start;
+  const end = layout.window.end;
+  const visible = Math.max(0, end - start);
+  let video = L('bnrbase');
+  let audio = audioLabel;
+  let input = null;
+  if (visible > 0.02 && banner.file && layout.slots.length) {
+    const isImage = banner.isImage != null
+      ? banner.isImage
+      : bannerLayout.bannerIsImage(banner.file, banner.media);
+    if (isImage) {
+      input = {
+        file: banner.file,
+        options: ['-loop', '1', '-framerate', String(rate), '-t', canvasDur],
+        pace: false
+      };
+    } else {
+      const mediaDuration = banner.media && banner.media.duration ? banner.media.duration : visible;
+      input = {
+        file: banner.file,
+        options: ['-stream_loop', '-1'],
+        pace: false,
+        readWindow: { start: 0, duration: Math.max(0.05, Math.min(mediaDuration, visible)) }
+      };
+    }
+    const spec = banner.media ? videoStreamSpec(inputIndex, banner.media) : `${inputIndex}:v:0`;
+    const scale = bannerLayout.bannerScaleChain(
+      banner.scale || layout.scale,
+      layout.slotW,
+      layout.slotH,
+      layout.background
+    );
+    const vis = visible.toFixed(3);
+    const startText = start.toFixed(3);
+    const endText = end.toFixed(3);
+    filters.push(
+      `[${spec}]fps=${rate},setpts=PTS-STARTPTS,trim=duration=${vis},setpts=PTS-STARTPTS,${scale},` +
+        `setpts=PTS+${startText}/TB[${L('bnrscaled')}]`
+    );
+    const slots = layout.slots;
+    const sources = slots.length === 1
+      ? [L('bnrscaled')]
+      : slots.map((_, index) => L(`bnrs${index}`));
+    if (slots.length > 1) {
+      filters.push(
+        `[${L('bnrscaled')}]split=${slots.length}${slots.map((_, index) => `[${L(`bnrs${index}`)}]`).join('')}`
+      );
+    }
+    slots.forEach((slot, index) => {
+      const next = index === slots.length - 1 ? L('bnrdone') : L(`bnrstep${index}`);
+      filters.push(
+        `[${video}][${sources[index]}]overlay=x=${slot.x}:y=${slot.y}:` +
+          `enable='between(t\\,${startText}\\,${endText})':eof_action=pass:format=auto[${next}]`
+      );
+      video = next;
+    });
+    const useAudio = Boolean(banner.useAudio) && banner.media && banner.media.hasAudio && !isImage;
+    if (useAudio) {
+      const delay = Math.max(0, Math.round(start * 1000));
+      filters.push(
+        `[${audioStreamSpec(inputIndex, banner.media)}]atrim=duration=${vis},asetpts=PTS-STARTPTS,` +
+          `aresample=${AUDIO_SAMPLE_RATE}:first_pts=0,${AUDIO_FORMAT_FILTER},` +
+          `adelay=${delay}|${delay},apad=whole_dur=${seconds.toFixed(3)},atrim=duration=${seconds.toFixed(3)},` +
+          `asetpts=PTS-STARTPTS[${L('bnra')}]`
+      );
+      filters.push(
+        `[${audio}][${L('bnra')}]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[${L('bnrmix')}]`
+      );
+      audio = L('bnrmix');
+    }
+  }
+  filters.push(`[${video}]format=${pixelFormat},setsar=1[${L('vfinal')}]`);
+  return { input, filters, videoOut: L('vfinal'), audioOut: audio };
+}
+
 function buildGraph({
   source,
   shorts,
@@ -1841,6 +1945,7 @@ function buildGraph({
   splitAt,
   overlayOpacity,
   duration,
+  banner = null,
   labelPrefix = '',
   inputBase = 0,
   applyPace = false
@@ -2044,11 +2149,34 @@ function buildGraph({
 
   // Наложения работают в форматах с альфой и могут отдать 4:4:4, который не
   // возьмёт профиль кодека, — поэтому кадр всегда приводится к целевому формату.
-  filters.push(`[${videoOut}]format=${target.pixelFormat}[${L('vfinal')}]`);
-
-  const audioOut = L('ca');
   const pace = Boolean(applyPace && target.pixelFormat === 'yuv420p');
-  return { inputs, filters, videoOut: L('vfinal'), audioOut, layout, pace };
+  const audioOut = L('ca');
+  if (!(banner && banner.layout && banner.layout.enabled)) {
+    filters.push(`[${videoOut}]format=${target.pixelFormat}[${L('vfinal')}]`);
+    return { inputs, filters, videoOut: L('vfinal'), audioOut, layout, pace };
+  }
+
+  filters.push(`[${videoOut}]format=${target.pixelFormat}[${L('vmain')}]`);
+  const composite = buildBannerComposite({
+    banner,
+    mainLabel: L('vmain'),
+    audioLabel: audioOut,
+    fps: target.fps,
+    pixelFormat: target.pixelFormat,
+    duration,
+    inputIndex: inputBase + inputs.length,
+    L
+  });
+  if (composite.input) inputs.push(composite.input);
+  filters.push(...composite.filters);
+  return {
+    inputs,
+    filters,
+    videoOut: composite.videoOut,
+    audioOut: composite.audioOut,
+    layout,
+    pace
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -2283,6 +2411,9 @@ function applySubstitutes(params) {
     shorts: swap(params.shorts),
     overlay: swap(params.overlay),
     closeup: swap(params.closeup),
+    banner: params.banner && params.banner.media
+      ? { ...params.banner, media: swap(params.banner.media) }
+      : params.banner,
     freeze: params.freeze && params.freeze.media
       ? { ...params.freeze, media: swap(params.freeze.media) }
       : params.freeze
@@ -2330,6 +2461,27 @@ function prepareRender(rawParams) {
   });
   const splitAt = timeline.splitAt;
   const totalDuration = timeline.duration;
+  let banner = null;
+  if (params.banner && params.banner.enabled && params.banner.media && params.banner.media.file) {
+    const media = params.banner.media;
+    banner = {
+      ...bannerLayout.normalizeBanner(params.banner),
+      enabled: true,
+      media,
+      file: media.file,
+      isImage: bannerLayout.bannerIsImage(media.file, media),
+      scale: bannerLayout.normalizeBanner(params.banner).scale
+    };
+    banner.useAudio = Boolean(banner.audio) && Boolean(media.hasAudio) && !banner.isImage;
+    banner.layout = bannerLayout.planBannerLayout({
+      banner,
+      mainWidth: target.width,
+      mainHeight: target.height,
+      fileWidth: media.width,
+      fileHeight: media.height,
+      duration: totalDuration
+    });
+  }
 
   const { inputs, filters, videoOut, audioOut, layout, pace } = buildGraph({
     source,
@@ -2343,9 +2495,15 @@ function prepareRender(rawParams) {
     splitAt,
     overlayOpacity,
     duration: totalDuration,
+    banner,
     applyPace: Boolean(plan.pace)
   });
-  return { params, plan, target, splitAt, totalDuration, inputs, filters, videoOut, audioOut, layout, pace };
+  const canvas = banner && banner.layout && banner.layout.enabled
+    ? { width: banner.layout.width, height: banner.layout.height }
+    : { width: target.width, height: target.height };
+  return {
+    params, plan, target, splitAt, totalDuration, inputs, filters, videoOut, audioOut, layout, pace, canvas
+  };
 }
 
 /** Входы ffmpeg (файл + -ss/-t/-stream_loop) для предварительной проверки источников. */
@@ -2709,6 +2867,14 @@ class BatchProcessor {
     if (s.useOverlay && (!s.overlayFile || !fs.existsSync(s.overlayFile))) {
       errors.push('Оверлей включён, но файл не выбран или не найден.');
     }
+    if (s.banner && s.banner.enabled) {
+      const bannerFile = s.banner.file;
+      if (!bannerFile || !fs.existsSync(bannerFile)) {
+        errors.push('Баннер включён, но файл не выбран или не найден.');
+      } else if (!bannerLayout.IMAGE_EXTS.concat(bannerLayout.VIDEO_EXTS).includes(bannerLayout.extensionOf(bannerFile))) {
+        errors.push('Баннер должен быть изображением PNG, JPG, WEBP или видео MP4, MOV, WEBM.');
+      }
+    }
     if (s.useSplit && (!s.closeupFile || !fs.existsSync(s.closeupFile))) {
       errors.push('Split-screen включён, но видео для правой половины не выбрано или не найдено.');
     }
@@ -2862,6 +3028,32 @@ class BatchProcessor {
         );
       }
 
+      let bannerMedia = null;
+      let bannerSettings = null;
+      if (s.banner && s.banner.enabled) {
+        bannerMedia = await probeMedia(s.banner.file);
+        bannerSettings = {
+          ...bannerLayout.normalizeBanner(s.banner),
+          enabled: true,
+          media: bannerMedia
+        };
+        const sample = bannerLayout.planBannerLayout({
+          banner: bannerSettings,
+          mainWidth: 1080,
+          mainHeight: 1080,
+          fileWidth: bannerMedia.width,
+          fileHeight: bannerMedia.height,
+          duration: 1
+        });
+        this.log(
+          'info',
+          `Баннер: ${path.basename(bannerMedia.file)} — ${bannerMedia.width}x${bannerMedia.height}, ` +
+            `${bannerLayout.bannerIsImage(bannerMedia.file, bannerMedia) ? 'изображение' : formatDuration(bannerMedia.duration)}, ` +
+            `положение «${bannerSettings.position}», полоса ${sample.slotW}x${sample.slotH}, ` +
+            `звук ${bannerSettings.audio && bannerMedia.hasAudio ? 'включён' : 'выключен'}`
+        );
+      }
+
       const split = normalizeSplit(s.split);
       let closeup = null;
       if (s.useSplit) {
@@ -2960,17 +3152,32 @@ class BatchProcessor {
                 `оверлей: ${work.overlay ? 'да' : 'нет'}, split: ${work.split ? 'да' : 'нет'}`
             );
           }
+          const jobDuration = source.duration + (shorts ? shorts.duration : 0) + (freeze ? freeze.duration : 0);
+          const bannerCanvas = bannerSettings
+            ? bannerLayout.planBannerLayout({
+              banner: bannerSettings,
+              mainWidth: target.width,
+              mainHeight: target.height,
+              fileWidth: bannerMedia.width,
+              fileHeight: bannerMedia.height,
+              duration: jobDuration
+            })
+            : null;
+          const outputWidth = bannerCanvas && bannerCanvas.enabled ? bannerCanvas.width : target.width;
+          const outputHeight = bannerCanvas && bannerCanvas.enabled ? bannerCanvas.height : target.height;
           const estimated = estimateOutputBytes({
-            width: target.width,
-            height: target.height,
+            width: outputWidth,
+            height: outputHeight,
             fps: target.fps,
-            duration: source.duration + (shorts ? shorts.duration : 0) + (freeze ? freeze.duration : 0),
+            duration: jobDuration,
             encoderKey: encoder,
             exportMode: exportOptions.exportMode
           });
           this.log(
             'info',
-            `[${humanIndex}] ${target.width}x${target.height} ${target.fps} fps · ${jobPlan.encoderName}` +
+            `[${humanIndex}] ${outputWidth}x${outputHeight}` +
+              (bannerCanvas && bannerCanvas.enabled ? ` (ролик ${target.width}x${target.height})` : '') +
+              ` ${target.fps} fps · ${jobPlan.encoderName}` +
               `${jobPlan.cq != null ? ` CQ/CRF ${jobPlan.cq}` : ''} · оценка ~${(estimated / 1024 / 1024).toFixed(1)} МБ`
           );
           const splitAt = shorts ? resolveSplitAt(source, percent) : NaN;
@@ -3010,7 +3217,10 @@ class BatchProcessor {
             frame,
             fit,
             plan: jobPlan,
-            estimatedBytes: estimated
+            estimatedBytes: estimated,
+            banner: bannerSettings,
+            outputWidth,
+            outputHeight
           });
           // Playhead двигаем по плану этого ролика, не по фактическому хвосту.
           // Иначе 20% текущего файла оседают как «остаток» следующего Shorts.
@@ -3091,8 +3301,8 @@ class BatchProcessor {
         try {
           verified = await verifyOutputFile(job.tempFile, {
             requireAudio: true,
-            width: job.target && job.target.width,
-            height: job.target && job.target.height,
+            width: job.outputWidth || (job.target && job.target.width),
+            height: job.outputHeight || (job.target && job.target.height),
             duration: job.duration
           });
         } catch (err) {
@@ -3134,6 +3344,7 @@ class BatchProcessor {
             frame,
             fit,
             overlayOpacity,
+            banner: job.banner,
             onCommand: (command) => {
               own = command;
               this.activeCommands.add(command);
@@ -3176,6 +3387,9 @@ class BatchProcessor {
         [job.source, shorts, overlay, closeup, job.freeze && job.freeze.media].forEach((media) => {
           if (media && media.file && !map.has(media.file)) map.set(media.file, media);
         });
+        if (job.banner && job.banner.media && job.banner.media.file && !bannerLayout.bannerIsImage(job.banner.media.file, job.banner.media)) {
+          map.set(job.banner.media.file, job.banner.media);
+        }
         return map;
       };
       /** Окна чтения каждого файла по реальным входам ffmpeg этого ролика. */
@@ -3183,7 +3397,7 @@ class BatchProcessor {
         const inputs = planRenderInputs({
           source: job.source, shorts, overlay, closeup, closeupStart: job.closeupStart, splitAt: job.splitAt,
           duration: job.duration, freeze: job.freeze, split, outputFile: job.tempFile, percent: job.percent,
-          encoder, plan: job.plan, hardware, frame, fit, overlayOpacity
+          encoder, plan: job.plan, hardware, frame, fit, overlayOpacity, banner: job.banner
         });
         const media = mediaByFile(job);
         const map = new Map();

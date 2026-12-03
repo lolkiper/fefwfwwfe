@@ -111,6 +111,44 @@ const el = {
   schemeShorts: document.getElementById('scheme-shorts'),
   schemeFreeze: document.getElementById('scheme-freeze'),
 
+  useBanner: document.getElementById('use-banner'),
+  bannerBody: document.getElementById('banner-body'),
+  bannerFile: document.getElementById('banner-file'),
+  bannerPick: document.getElementById('banner-pick'),
+  bannerClear: document.getElementById('banner-clear'),
+  bannerFileNote: document.getElementById('banner-file-note'),
+  bannerAudio: document.getElementById('banner-audio'),
+  bannerHeight: document.getElementById('banner-height'),
+  bannerHeightValue: document.getElementById('banner-height-value'),
+  bannerHeightPx: document.getElementById('banner-height-px'),
+  bannerWidth: document.getElementById('banner-width'),
+  bannerAutoWidth: document.getElementById('banner-auto-width'),
+  bannerLockAspect: document.getElementById('banner-lock-aspect'),
+  bannerPosition: document.getElementById('banner-position'),
+  bannerX: document.getElementById('banner-x'),
+  bannerY: document.getElementById('banner-y'),
+  bannerScale: document.getElementById('banner-scale'),
+  bannerColor: document.getElementById('banner-color'),
+  bannerColorHex: document.getElementById('banner-color-hex'),
+  bannerTiming: document.getElementById('banner-timing'),
+  bannerSeconds: document.getElementById('banner-seconds'),
+  bannerSecondsValue: document.getElementById('banner-seconds-value'),
+  bannerSecondsField: document.getElementById('banner-seconds-field'),
+  bannerRangeField: document.getElementById('banner-range-field'),
+  bannerStart: document.getElementById('banner-start'),
+  bannerStartRange: document.getElementById('banner-start-range'),
+  bannerEnd: document.getElementById('banner-end'),
+  bannerEndRange: document.getElementById('banner-end-range'),
+  bannerManualCanvas: document.getElementById('banner-manual-canvas'),
+  bannerCanvasW: document.getElementById('banner-canvas-w'),
+  bannerCanvasH: document.getElementById('banner-canvas-h'),
+  bannerCanvasNote: document.getElementById('banner-canvas-note'),
+  bannerStage: document.getElementById('banner-stage'),
+  bannerMain: document.getElementById('banner-main'),
+  bannerScrub: document.getElementById('banner-scrub'),
+  bannerScrubValue: document.getElementById('banner-scrub-value'),
+  bannerPreviewNote: document.getElementById('banner-preview-note'),
+
   start: document.getElementById('start'),
   stop: document.getElementById('stop'),
   openOutput: document.getElementById('open-output'),
@@ -251,7 +289,8 @@ const state = {
   reference: null,
   freezePercent: 50,
   /** Секунды со старого ползунка: переводятся в процент, когда известна длина первого ролика. */
-  legacyFreezeSeconds: null
+  legacyFreezeSeconds: null,
+  bannerMedia: null
 };
 
 const FREEZE_FILE_HINT = 'Любой видеофайл; без звука — на время вставки тишина.';
@@ -409,7 +448,13 @@ function setRunning(running) {
     el.overlayOpacity, el.verbose,
     el.useShorts, el.useFreeze, el.freezeFile, el.freezePercent, el.freezePercentRange, el.freezeSize,
     el.useSplit, el.closeupFile, el.leftShare, el.feather,
-    el.leftZoom, el.leftOffset, el.rightZoom, el.rightOffset
+    el.leftZoom, el.leftOffset, el.rightZoom, el.rightOffset,
+    el.useBanner, el.bannerFile, el.bannerAudio, el.bannerHeight, el.bannerHeightPx, el.bannerWidth,
+    el.bannerAutoWidth, el.bannerLockAspect, el.bannerPosition, el.bannerX, el.bannerY,
+    el.bannerScale, el.bannerColor, el.bannerColorHex, el.bannerTiming, el.bannerSeconds,
+    el.bannerStart, el.bannerStartRange, el.bannerEnd, el.bannerEndRange,
+    el.bannerManualCanvas, el.bannerCanvasW, el.bannerCanvasH, el.bannerScrub,
+    el.bannerPick, el.bannerClear
   ];
   lockable.filter(Boolean).forEach((node) => {
     node.disabled = running;
@@ -517,6 +562,352 @@ function setFreezePercent(value, { fromInput = false } = {}) {
   updateScheme();
 }
 
+// ------------------------------------------------------------------- Баннер
+
+const FRAME_SIZES = {
+  square1080: [1080, 1080],
+  vertical1080: [1080, 1920],
+  horizontal1080: [1920, 1080]
+};
+
+function bannerApi() {
+  return window.BannerLayout;
+}
+
+function readBannerNumber(node, fallback) {
+  const value = Number(node && node.value);
+  return Number.isFinite(value) ? value : fallback;
+}
+
+function collectBannerSettings() {
+  const api = bannerApi();
+  const raw = {
+    enabled: Boolean(el.useBanner && el.useBanner.checked),
+    file: el.bannerFile ? el.bannerFile.value.trim() : '',
+    audio: Boolean(el.bannerAudio && el.bannerAudio.checked),
+    height: readBannerNumber(el.bannerHeightPx, 300),
+    width: readBannerNumber(el.bannerWidth, 300),
+    lockAspect: Boolean(el.bannerLockAspect && el.bannerLockAspect.checked),
+    autoWidth: Boolean(el.bannerAutoWidth && el.bannerAutoWidth.checked),
+    position: el.bannerPosition ? el.bannerPosition.value : 'top',
+    x: readBannerNumber(el.bannerX, 0),
+    y: readBannerNumber(el.bannerY, 0),
+    durationMode: el.bannerTiming ? el.bannerTiming.value : 'all',
+    durationSeconds: readBannerNumber(el.bannerSeconds, 3),
+    timeStart: readBannerNumber(el.bannerStart, 0),
+    timeEnd: readBannerNumber(el.bannerEnd, 5),
+    background: el.bannerColorHex ? el.bannerColorHex.value : '#000000',
+    scale: el.bannerScale ? el.bannerScale.value : 'contain',
+    manualCanvas: Boolean(el.bannerManualCanvas && el.bannerManualCanvas.checked),
+    canvasWidth: readBannerNumber(el.bannerCanvasW, 0),
+    canvasHeight: readBannerNumber(el.bannerCanvasH, 0)
+  };
+  return api ? api.normalizeBanner(raw) : raw;
+}
+
+function mainFrameSize() {
+  const preset = FRAME_SIZES[el.frame.value];
+  if (preset) return { width: preset[0], height: preset[1] };
+  const ref = state.reference;
+  if (ref && ref.width > 0 && ref.height > 0) return { width: ref.width, height: ref.height };
+  return { width: 1080, height: 1080 };
+}
+
+function previewDuration() {
+  const ref = state.reference;
+  if (ref && ref.duration > 0) return ref.duration;
+  return 10;
+}
+
+function updateBannerFields() {
+  if (!el.useBanner) return;
+  const enabled = el.useBanner.checked;
+  el.bannerBody.dataset.disabled = String(!enabled);
+  const mode = el.bannerTiming.value;
+  el.bannerSecondsField.hidden = mode !== 'start' && mode !== 'end';
+  el.bannerRangeField.hidden = mode !== 'range';
+  el.bannerSecondsValue.textContent = `${Number(el.bannerSeconds.value).toFixed(1)} с`;
+  el.bannerHeight.value = el.bannerHeightPx.value;
+  el.bannerHeightValue.textContent = `${el.bannerHeightPx.value} px`;
+  const custom = el.bannerPosition.value === 'custom';
+  el.bannerX.disabled = !custom;
+  el.bannerY.disabled = !custom;
+  const side = el.bannerPosition.value === 'left' || el.bannerPosition.value === 'right';
+  const auto = el.bannerAutoWidth.checked;
+  const lock = el.bannerLockAspect.checked;
+  el.bannerWidth.disabled = auto && !side;
+  el.bannerHeight.disabled = (auto && side) || (auto && lock && !side);
+  el.bannerHeightPx.disabled = el.bannerHeight.disabled;
+  el.bannerCanvasW.disabled = !el.bannerManualCanvas.checked;
+  el.bannerCanvasH.disabled = !el.bannerManualCanvas.checked;
+  const image = state.bannerMedia && state.bannerMedia.isImage;
+  el.bannerAudio.disabled = Boolean(image);
+  if (image) el.bannerAudio.checked = false;
+}
+
+function bannerSlots(layout) {
+  const stage = el.bannerStage;
+  const existing = Array.from(stage.querySelectorAll('.banner-preview__slot'));
+  while (existing.length < layout.slots.length) {
+    const slot = document.createElement('div');
+    slot.className = 'banner-preview__slot';
+    stage.appendChild(slot);
+    existing.push(slot);
+  }
+  return existing;
+}
+
+function placePreviewBox(node, layout, rect) {
+  node.style.left = `${(rect.x / layout.width) * 100}%`;
+  node.style.top = `${(rect.y / layout.height) * 100}%`;
+  node.style.width = `${(rect.w / layout.width) * 100}%`;
+  node.style.height = `${(rect.h / layout.height) * 100}%`;
+}
+
+function updateBannerPreview() {
+  if (!el.bannerStage || !bannerApi()) return;
+  updateBannerFields();
+  const banner = collectBannerSettings();
+  const main = mainFrameSize();
+  const media = state.bannerMedia;
+  const duration = previewDuration();
+  const layout = bannerApi().planBannerLayout({
+    banner,
+    mainWidth: main.width,
+    mainHeight: main.height,
+    fileWidth: media && media.width,
+    fileHeight: media && media.height,
+    duration
+  });
+  const stageWidth = Math.min(420, el.bannerStage.parentElement ? el.bannerStage.parentElement.clientWidth : 420);
+  const aspect = layout.width / layout.height;
+  el.bannerStage.style.width = `${stageWidth}px`;
+  el.bannerStage.style.height = `${Math.min(320, stageWidth / aspect)}px`;
+  el.bannerStage.style.background = bannerApi().colorToHex(layout.background);
+  placePreviewBox(el.bannerMain, layout, {
+    x: layout.mainX,
+    y: layout.mainY,
+    w: layout.mainW,
+    h: layout.mainH
+  });
+  const scrub = Number(el.bannerScrub.value) / 1000;
+  const time = scrub * duration;
+  el.bannerScrubValue.textContent = `${time.toFixed(1)} с`;
+  const visible = banner.enabled && time >= layout.window.start - 0.001 && time <= layout.window.end + 0.001;
+  const fit = {
+    contain: 'contain',
+    cover: 'cover',
+    stretch: '100% 100%',
+    crop: 'cover'
+  }[banner.scale] || 'contain';
+  const slots = bannerSlots(layout);
+  slots.forEach((slot, index) => {
+    const rect = layout.slots[index];
+    if (!rect) {
+      slot.hidden = true;
+      return;
+    }
+    slot.hidden = false;
+    placePreviewBox(slot, layout, rect);
+    slot.style.backgroundImage = media && media.poster ? `url("${media.poster}")` : 'none';
+    slot.style.backgroundSize = fit;
+    slot.style.backgroundRepeat = 'no-repeat';
+    slot.style.backgroundPosition = 'center';
+    slot.classList.toggle('is-hidden', !visible);
+  });
+  const manualNote = banner.manualCanvas && (layout.width > banner.canvasWidth || layout.height > banner.canvasHeight)
+    ? ' Ручной размер меньше ролика с баннером, поэтому холст увеличен.'
+    : '';
+  const strip = layout.enabled ? ` Полоса баннера ${layout.slotW}×${layout.slotH}.` : '';
+  el.bannerCanvasNote.textContent =
+    `Итог: ${layout.width}×${layout.height}.${strip} Основной ролик ${layout.mainW}×${layout.mainH} остаётся целиком.${manualNote}`;
+  el.bannerPreviewNote.textContent = visible
+    ? `На ${time.toFixed(1)} с баннер виден. Полоса ${layout.slotW}×${layout.slotH}.`
+    : `На ${time.toFixed(1)} с полоса залита цветом фона. Размер кадра тот же.`;
+  const rangeMax = Math.max(5, Math.ceil(duration));
+  [el.bannerStartRange, el.bannerEndRange, el.bannerSeconds].forEach((node) => {
+    if (node) node.max = String(rangeMax);
+  });
+}
+
+function bindBannerUi() {
+  if (!el.useBanner) return;
+  const refresh = () => {
+    updateBannerPreview();
+    saveSettings();
+  };
+  const syncHeight = (value) => {
+    const height = clamp(Math.round(Number(value) || 300), 2, 4320);
+    el.bannerHeightPx.value = String(height);
+    el.bannerHeight.value = String(Math.min(1600, height));
+    if (el.bannerLockAspect.checked && !el.bannerAutoWidth.checked && state.bannerMedia) {
+      const aspect = state.bannerMedia.width / state.bannerMedia.height;
+      if (aspect > 0) el.bannerWidth.value = String(Math.max(2, Math.round(height * aspect / 2) * 2));
+    }
+  };
+  el.useBanner.addEventListener('change', refresh);
+  el.bannerHeight.addEventListener('input', () => {
+    syncHeight(el.bannerHeight.value);
+    updateBannerPreview();
+  });
+  el.bannerHeight.addEventListener('change', refresh);
+  el.bannerHeightPx.addEventListener('input', () => {
+    syncHeight(el.bannerHeightPx.value);
+    updateBannerPreview();
+  });
+  el.bannerHeightPx.addEventListener('change', refresh);
+  el.bannerWidth.addEventListener('input', () => {
+    if (el.bannerLockAspect.checked && state.bannerMedia && !el.bannerAutoWidth.checked) {
+      const aspect = state.bannerMedia.width / state.bannerMedia.height;
+      const width = Number(el.bannerWidth.value);
+      if (aspect > 0 && width > 0) syncHeight(width / aspect);
+    }
+    updateBannerPreview();
+  });
+  el.bannerWidth.addEventListener('change', refresh);
+  [
+    el.bannerAudio, el.bannerAutoWidth, el.bannerLockAspect, el.bannerPosition, el.bannerScale,
+    el.bannerTiming, el.bannerManualCanvas
+  ].forEach((node) => node.addEventListener('change', () => {
+    if (node === el.bannerPosition && el.bannerPosition.value === 'custom' && Number(el.bannerY.value) === 0 && Number(el.bannerX.value) === 0) {
+      const layout = bannerApi().planBannerLayout({
+        banner: { ...collectBannerSettings(), position: 'top' },
+        mainWidth: mainFrameSize().width,
+        mainHeight: mainFrameSize().height,
+        fileWidth: state.bannerMedia && state.bannerMedia.width,
+        fileHeight: state.bannerMedia && state.bannerMedia.height,
+        duration: previewDuration()
+      });
+      el.bannerY.value = String(-layout.slotH);
+    }
+    refresh();
+  }));
+  [el.bannerX, el.bannerY, el.bannerStart, el.bannerEnd, el.bannerCanvasW, el.bannerCanvasH].forEach((node) => {
+    node.addEventListener('input', updateBannerPreview);
+    node.addEventListener('change', refresh);
+  });
+  el.bannerSeconds.addEventListener('input', updateBannerPreview);
+  el.bannerSeconds.addEventListener('change', refresh);
+  el.bannerStartRange.addEventListener('input', () => {
+    el.bannerStart.value = el.bannerStartRange.value;
+    updateBannerPreview();
+  });
+  el.bannerEndRange.addEventListener('input', () => {
+    el.bannerEnd.value = el.bannerEndRange.value;
+    updateBannerPreview();
+  });
+  el.bannerStartRange.addEventListener('change', refresh);
+  el.bannerEndRange.addEventListener('change', refresh);
+  el.bannerScrub.addEventListener('input', updateBannerPreview);
+  const applyColor = (value) => {
+    const hex = bannerApi().colorToHex(value);
+    el.bannerColor.value = hex;
+    el.bannerColorHex.value = hex;
+    updateBannerPreview();
+  };
+  el.bannerColor.addEventListener('input', () => applyColor(el.bannerColor.value));
+  el.bannerColorHex.addEventListener('change', () => {
+    applyColor(el.bannerColorHex.value);
+    saveSettings();
+  });
+  el.bannerPick.addEventListener('click', async () => {
+    const picked = await window.api.pickBanner({
+      title: 'Выберите баннер',
+      defaultPath: el.bannerFile.value.trim()
+    });
+    if (!picked) return;
+    el.bannerFile.value = picked;
+    await inspectBannerFile();
+    refresh();
+  });
+  el.bannerClear.addEventListener('click', () => {
+    el.bannerFile.value = '';
+    state.bannerMedia = null;
+    el.bannerFileNote.textContent = 'PNG, JPG, WEBP, MP4, MOV или WEBM. Короткое видео зацикливается.';
+    el.bannerFileNote.className = 'field__note';
+    refresh();
+  });
+  el.bannerFile.addEventListener('change', async () => {
+    await inspectBannerFile();
+    refresh();
+  });
+
+  let drag = null;
+  el.bannerStage.addEventListener('pointerdown', (event) => {
+    const slot = event.target.closest('.banner-preview__slot');
+    if (!slot || !el.useBanner.checked || slot.classList.contains('is-hidden')) return;
+    const rect = el.bannerStage.getBoundingClientRect();
+    const banner = collectBannerSettings();
+    const main = mainFrameSize();
+    const layout = bannerApi().planBannerLayout({
+      banner,
+      mainWidth: main.width,
+      mainHeight: main.height,
+      fileWidth: state.bannerMedia && state.bannerMedia.width,
+      fileHeight: state.bannerMedia && state.bannerMedia.height,
+      duration: previewDuration()
+    });
+    if (!layout.slots.length) return;
+    drag = {
+      offsetX: event.clientX - rect.left - (layout.slots[0].x / layout.width) * rect.width,
+      offsetY: event.clientY - rect.top - (layout.slots[0].y / layout.height) * rect.height,
+      layoutWidth: layout.width,
+      layoutHeight: layout.height,
+      mainX: layout.mainX,
+      mainY: layout.mainY,
+      slot
+    };
+    slot.classList.add('is-dragging');
+    el.bannerStage.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+  el.bannerStage.addEventListener('pointermove', (event) => {
+    if (!drag) return;
+    const rect = el.bannerStage.getBoundingClientRect();
+    const left = event.clientX - rect.left - drag.offsetX;
+    const top = event.clientY - rect.top - drag.offsetY;
+    drag.slot.style.left = `${left}px`;
+    drag.slot.style.top = `${top}px`;
+    drag.pendingX = Math.round((left / rect.width) * drag.layoutWidth - drag.mainX);
+    drag.pendingY = Math.round((top / rect.height) * drag.layoutHeight - drag.mainY);
+  });
+  const endDrag = () => {
+    if (!drag) return;
+    if (Number.isFinite(drag.pendingX) && Number.isFinite(drag.pendingY)) {
+      el.bannerPosition.value = 'custom';
+      el.bannerX.value = String(drag.pendingX);
+      el.bannerY.value = String(drag.pendingY);
+    }
+    drag.slot.classList.remove('is-dragging');
+    drag = null;
+    updateBannerPreview();
+    saveSettings();
+  };
+  el.bannerStage.addEventListener('pointerup', endDrag);
+  el.bannerStage.addEventListener('pointercancel', endDrag);
+  updateBannerPreview();
+}
+
+async function inspectBannerFile() {
+  const file = el.bannerFile.value.trim();
+  if (!file) {
+    state.bannerMedia = null;
+    return;
+  }
+  const info = await window.api.inspectBanner(file);
+  if (!info || !info.ok) {
+    state.bannerMedia = null;
+    el.bannerFileNote.textContent = (info && info.error) || 'Не удалось прочитать баннер.';
+    el.bannerFileNote.className = 'field__note field__note--error';
+    return;
+  }
+  state.bannerMedia = info;
+  const kind = info.isImage ? 'изображение' : `видео ${info.durationText}`;
+  const sound = info.hasAudio ? ', со звуком' : '';
+  el.bannerFileNote.textContent = `${kind}, ${info.width}×${info.height}${sound}. Короткое видео зацикливается на время показа.`;
+  el.bannerFileNote.className = 'field__note field__note--ok';
+}
+
 // ------------------------------------------------------------- Сохранение
 
 function collectSettings() {
@@ -563,6 +954,7 @@ function collectSettings() {
     renameRemove: el.rnRemove.checked,
     renameReports: el.rnReports.checked,
     renameKeepTxt: el.rnKeepTxt.checked,
+    banner: collectBannerSettings(),
     channelLinks: el.chLinks ? el.chLinks.value : '',
     channelSince: el.chSince ? el.chSince.value : '',
     channelParallel: el.chParallel ? Number(el.chParallel.value) : 4,
@@ -698,6 +1090,45 @@ function restoreSettings() {
   }
   el.frame.value = saved.frame && saved.frame !== 'source' ? saved.frame : 'square1080';
   if (saved.fit) el.fit.value = saved.fit;
+  if (saved.banner && el.useBanner) {
+    const banner = saved.banner;
+    el.useBanner.checked = Boolean(banner.enabled);
+    el.bannerFile.value = banner.file || '';
+    el.bannerAudio.checked = Boolean(banner.audio);
+    if (Number.isFinite(Number(banner.height))) {
+      el.bannerHeightPx.value = banner.height;
+      el.bannerHeight.value = String(Math.min(1600, Number(banner.height)));
+    }
+    if (Number.isFinite(Number(banner.width))) el.bannerWidth.value = banner.width;
+    el.bannerLockAspect.checked = Boolean(banner.lockAspect);
+    el.bannerAutoWidth.checked = banner.autoWidth !== false;
+    if (banner.position) el.bannerPosition.value = banner.position;
+    if (Number.isFinite(Number(banner.x))) el.bannerX.value = banner.x;
+    if (Number.isFinite(Number(banner.y))) el.bannerY.value = banner.y;
+    if (banner.scale) el.bannerScale.value = banner.scale;
+    if (banner.durationMode) el.bannerTiming.value = banner.durationMode;
+    if (Number.isFinite(Number(banner.durationSeconds))) el.bannerSeconds.value = banner.durationSeconds;
+    if (Number.isFinite(Number(banner.timeStart))) {
+      el.bannerStart.value = banner.timeStart;
+      el.bannerStartRange.value = banner.timeStart;
+    }
+    if (Number.isFinite(Number(banner.timeEnd))) {
+      el.bannerEnd.value = banner.timeEnd;
+      el.bannerEndRange.value = banner.timeEnd;
+    }
+    if (banner.background && window.BannerLayout) {
+      const hex = window.BannerLayout.colorToHex(banner.background);
+      el.bannerColor.value = hex;
+      el.bannerColorHex.value = hex;
+    }
+    el.bannerManualCanvas.checked = Boolean(banner.manualCanvas);
+    if (Number.isFinite(Number(banner.canvasWidth)) && Number(banner.canvasWidth) > 0) {
+      el.bannerCanvasW.value = banner.canvasWidth;
+    }
+    if (Number.isFinite(Number(banner.canvasHeight)) && Number(banner.canvasHeight) > 0) {
+      el.bannerCanvasH.value = banner.canvasHeight;
+    }
+  }
   if (saved.downloadDir) el.dlDir.value = saved.downloadDir;
   if (saved.downloadLinks) el.dlLinks.value = saved.downloadLinks;
   if (el.dlParallel && saved.downloadParallel) {
@@ -799,6 +1230,7 @@ function setReference(first) {
     return;
   }
   setFreezePercent(state.freezePercent);
+  if (el.useBanner) updateBannerPreview();
 }
 
 async function refreshMediaInfo(inputNode, noteNode, fallbackText) {
@@ -978,7 +1410,10 @@ el.percentRange.addEventListener('change', saveSettings);
 el.encoder.addEventListener('change', saveSettings);
 if (el.exportMode) el.exportMode.addEventListener('change', saveSettings);
 if (el.resourceUsage) el.resourceUsage.addEventListener('change', saveSettings);
-el.frame.addEventListener('change', saveSettings);
+el.frame.addEventListener('change', () => {
+  saveSettings();
+  if (el.useBanner) updateBannerPreview();
+});
 el.fit.addEventListener('change', saveSettings);
 el.verbose.addEventListener('change', saveSettings);
 
@@ -1030,6 +1465,9 @@ async function startProcessing() {
   if (settings.useOverlay && !settings.overlayFile) problems.push('Включён оверлей, но файл не выбран.');
   if (settings.useSplit && !settings.closeupFile) {
     problems.push('Включён сплит-скрин, но видео для правой половины не выбрано.');
+  }
+  if (settings.banner && settings.banner.enabled && !settings.banner.file) {
+    problems.push('Баннер включён, но файл не выбран.');
   }
   await reportFolders();
   const conflict = conflictFor('sourceDir', 'outputDir');
@@ -1242,6 +1680,8 @@ function applyRuntimeState(runtimeState) {
   }
 
   restoreSettings();
+  bindBannerUi();
+  if (el.bannerFile && el.bannerFile.value.trim()) inspectBannerFile().then(() => updateBannerPreview());
   updateOverlayState();
   updateShortsState();
   updateFreezeState();

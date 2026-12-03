@@ -24,6 +24,8 @@ contextBridge.exposeInMainWorld('api', {
 
   pickDirectory: (options) => ipcRenderer.invoke('dialog:pick-directory', options),
   pickVideo: (options) => ipcRenderer.invoke('dialog:pick-video', options),
+  pickBanner: (options) => ipcRenderer.invoke('dialog:pick-banner', options),
+  inspectBanner: (file) => ipcRenderer.invoke('banner:inspect', file),
 
   scanSources: (payload) => ipcRenderer.invoke('sources:scan', payload),
   describeMedia: (file) => ipcRenderer.invoke('media:describe', file),

@@ -1,7 +1,7 @@
 {
   "name": "shorts-inserter",
   "productName": "Shorts Inserter",
-  "version": "2.4.10",
+  "version": "2.4.11",
   "description": "Batch tool that inserts Shorts, mass-downloads YouTube, collects fresh short links from channels, and smart-renames videos in five isolated language workspaces.",
   "main": "main.js",
   "author": "Shorts Inserter",
@@ -12,7 +12,8 @@
     "pack": "electron-builder --dir",
     "dist": "electron-builder --win",
     "dist:portable": "electron-builder --win portable",
-    "smoke": "node scripts/smoke-test.js && node scripts/download-smoke-test.js && node scripts/download-audio-smoke-test.js && node scripts/rename-smoke-test.js && node scripts/channels-smoke-test.js",
+    "smoke": "node scripts/smoke-test.js && node scripts/download-smoke-test.js && node scripts/download-audio-smoke-test.js && node scripts/rename-smoke-test.js && node scripts/channels-smoke-test.js && node scripts/banner-smoke-test.js",
+    "smoke:banner": "node scripts/banner-smoke-test.js",
     "smoke:insert": "node scripts/smoke-test.js",
     "smoke:download": "node scripts/download-smoke-test.js",
     "smoke:audio": "node scripts/download-audio-smoke-test.js",

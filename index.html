@@ -8,6 +8,7 @@
     />
     <title>Shorts Inserter</title>
     <link rel="stylesheet" href="styles.css" />
+    <script src="banner.js"></script>
   </head>
   <body>
     <div class="app">
@@ -240,6 +241,159 @@
               <div class="field">
                 <label for="freeze-size">Размер overlay поверх кадра: <b id="freeze-size-value">100%</b></label>
                 <input type="range" id="freeze-size" min="30" max="100" step="5" value="100" />
+              </div>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card__head">
+              <h2>3в. Баннер</h2>
+              <label class="switch">
+                <input type="checkbox" id="use-banner" />
+                <span class="switch__track"><span class="switch__thumb"></span></span>
+                <span class="switch__label">Баннер</span>
+              </label>
+            </div>
+
+            <div class="banner-body" id="banner-body" data-disabled="true">
+              <p class="field__note">
+                Баннер занимает отдельную полосу и не растягивает, не сжимает и не обрезает основной ролик.
+                Пока баннера нет в кадре, полоса заполняется цветом фона, а размер итога не меняется.
+              </p>
+
+              <div class="field">
+                <label for="banner-file">Файл баннера</label>
+                <div class="picker">
+                  <input type="text" id="banner-file" placeholder="Не выбран" spellcheck="false" />
+                  <button class="btn btn--ghost" id="banner-pick" type="button">Обзор…</button>
+                  <button class="btn btn--ghost" id="banner-clear" type="button">Удалить</button>
+                </div>
+                <p class="field__note" id="banner-file-note">PNG, JPG, WEBP, MP4, MOV или WEBM. Короткое видео зацикливается.</p>
+              </div>
+
+              <label class="checkbox">
+                <input type="checkbox" id="banner-audio" />
+                <span>Звук видеобаннера</span>
+              </label>
+
+              <div class="grid-2">
+                <div class="field">
+                  <label for="banner-height">Высота: <b id="banner-height-value">300 px</b></label>
+                  <input type="range" id="banner-height" min="20" max="1600" step="2" value="300" />
+                </div>
+                <div class="field">
+                  <label for="banner-position">Расположение</label>
+                  <select id="banner-position">
+                    <option value="top" selected>Сверху</option>
+                    <option value="bottom">Снизу</option>
+                    <option value="both">Сверху и снизу</option>
+                    <option value="left">Слева</option>
+                    <option value="right">Справа</option>
+                    <option value="custom">Свои координаты</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="grid-2">
+                <div class="field">
+                  <label for="banner-width">Ширина, px</label>
+                  <input type="number" id="banner-width" min="2" max="7680" step="2" value="300" />
+                </div>
+                <div class="field">
+                  <label for="banner-height-px">Высота, px</label>
+                  <input type="number" id="banner-height-px" min="2" max="4320" step="2" value="300" />
+                </div>
+              </div>
+
+              <label class="checkbox">
+                <input type="checkbox" id="banner-auto-width" checked />
+                <span>Ширина как у основного видео</span>
+              </label>
+              <label class="checkbox">
+                <input type="checkbox" id="banner-lock-aspect" />
+                <span>Сохранять пропорции баннера</span>
+              </label>
+
+              <div class="grid-2" id="banner-xy">
+                <div class="field">
+                  <label for="banner-x">X, px</label>
+                  <input type="number" id="banner-x" step="1" value="0" />
+                </div>
+                <div class="field">
+                  <label for="banner-y">Y, px</label>
+                  <input type="number" id="banner-y" step="1" value="0" />
+                </div>
+              </div>
+              <p class="field__note">В режиме «Свои координаты» баннер можно перетащить мышью в предпросмотре. Отрицательный Y ставит его над роликом.</p>
+
+              <div class="grid-2">
+                <div class="field">
+                  <label for="banner-scale">Масштаб внутри полосы</label>
+                  <select id="banner-scale">
+                    <option value="contain" selected>Вписать</option>
+                    <option value="cover">Заполнить</option>
+                    <option value="stretch">Растянуть</option>
+                    <option value="crop">Обрезать</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="banner-color">Цвет свободного места</label>
+                  <div class="picker">
+                    <input type="color" id="banner-color" value="#000000" />
+                    <input type="text" id="banner-color-hex" value="#000000" spellcheck="false" maxlength="7" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="banner-timing">Длительность показа</label>
+                <select id="banner-timing">
+                  <option value="all" selected>Всё видео</option>
+                  <option value="start">Только в начале</option>
+                  <option value="end">Только в конце</option>
+                  <option value="range">Интервал</option>
+                </select>
+              </div>
+              <div class="field" id="banner-seconds-field">
+                <label for="banner-seconds">Сколько секунд: <b id="banner-seconds-value">3.0 с</b></label>
+                <input type="range" id="banner-seconds" min="0" max="60" step="0.1" value="3" />
+              </div>
+              <div class="grid-2" id="banner-range-field" hidden>
+                <div class="field">
+                  <label for="banner-start">Появление, с</label>
+                  <input type="number" id="banner-start" min="0" max="36000" step="0.1" value="0" />
+                  <input type="range" id="banner-start-range" min="0" max="60" step="0.1" value="0" />
+                </div>
+                <div class="field">
+                  <label for="banner-end">Исчезновение, с</label>
+                  <input type="number" id="banner-end" min="0" max="36000" step="0.1" value="5" />
+                  <input type="range" id="banner-end-range" min="0" max="60" step="0.1" value="5" />
+                </div>
+              </div>
+
+              <label class="checkbox">
+                <input type="checkbox" id="banner-manual-canvas" />
+                <span>Задать итоговое разрешение вручную</span>
+              </label>
+              <div class="grid-2" id="banner-canvas-fields">
+                <div class="field">
+                  <label for="banner-canvas-w">Ширина итога, px</label>
+                  <input type="number" id="banner-canvas-w" min="2" max="7680" step="2" value="1080" />
+                </div>
+                <div class="field">
+                  <label for="banner-canvas-h">Высота итога, px</label>
+                  <input type="number" id="banner-canvas-h" min="2" max="7680" step="2" value="1380" />
+                </div>
+              </div>
+              <p class="field__note" id="banner-canvas-note">Итог считается автоматически и не бывает меньше ролика с баннером.</p>
+
+              <div class="banner-preview" id="banner-preview">
+                <div class="banner-preview__stage" id="banner-stage">
+                  <div class="banner-preview__main" id="banner-main">Видео</div>
+                </div>
+                <label for="banner-scrub">Момент предпросмотра: <b id="banner-scrub-value">0.0 с</b></label>
+                <input type="range" id="banner-scrub" min="0" max="1000" step="1" value="0" />
+                <p class="field__note" id="banner-preview-note">Предпросмотр повторяет размер, положение и интервал показа.</p>
               </div>
             </div>
           </article>
